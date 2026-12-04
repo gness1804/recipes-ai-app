@@ -83,7 +83,7 @@ class Recipe {
 }
 
 function ExtractRecipe(recipe: string) -> Recipe {
-    client "CustomGPT5Mini"
+    client "CustomGPT6Luna"
     prompt #"
         Extract the recipe from the following content. Normalize quantities into decimals. For instance, 1 and a half cups flour should be 1.5 cups flour, 1/2 teaspoon salt should be 0.5 teaspoons salt, etc.:
         {{ recipe }}

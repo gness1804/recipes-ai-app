@@ -1,15 +1,16 @@
 // Learn more about clients at https://docs.boundaryml.com/docs/snippets/clients/overview
 
-// GPT-5 models are pinned to dated snapshots. OpenAI removes the undated
-// aliases (gpt-5, gpt-5-mini) on 2026-12-11; the snapshots are the
-// replacements listed at https://platform.openai.com/docs/deprecations.
+// OpenAI's dated GPT-5 snapshots (gpt-5-2025-08-07, gpt-5-mini-2025-08-07)
+// shut down on 2026-12-11. gpt-6-luna replaces them; it rejects custom
+// temperature, top_p, and max_tokens, so none are set here.
+// See https://platform.openai.com/docs/deprecations.
 
 // Using the new OpenAI Responses API for enhanced formatting
-client<llm> CustomGPT5Mini {
+client<llm> CustomGPT6Luna {
   provider openai-responses
   retry_policy Exponential
   options {
-    model "gpt-5-mini-2025-08-07"
+    model "gpt-6-luna"
     api_key env.OPENAI_API_KEY
   }
 }
@@ -112,7 +113,7 @@ client<llm> CustomFast {
   provider round-robin
   options {
     // This will alternate between the two clients
-    strategy [CustomGPT5Mini, CustomHaiku]
+    strategy [CustomGPT6Luna, CustomHaiku]
   }
 }
 
