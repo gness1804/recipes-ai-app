@@ -98,7 +98,7 @@ logger = logging.getLogger(__name__)
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
-APP_VERSION = "0.10.6"
+APP_VERSION = "0.11.0"
 
 COOKIE_NAME = "ra_session"
 COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days in seconds
