@@ -98,6 +98,7 @@ logger = logging.getLogger(__name__)
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
+APP_VERSION = "0.10.6"
 
 COOKIE_NAME = "ra_session"
 COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days in seconds
@@ -398,6 +399,17 @@ def _render_sidebar(cookie) -> None:
 
         st.divider()
         _render_api_key_section(cookie)
+
+        # Version footer: confirms which release is live after a Render deploy.
+        # bump2version updates APP_VERSION (see .bumpversion.cfg).
+        st.markdown(
+            (
+                '<div class="gn-footer">'
+                f'Recipes AI · <span class="version">v{APP_VERSION}</span>'
+                "</div>"
+            ),
+            unsafe_allow_html=True,
+        )
 
 
 def _render_api_key_section(cookie) -> None:
