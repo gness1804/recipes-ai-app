@@ -93,7 +93,7 @@ function ExtractRecipe(recipe: string) -> Recipe {
 }
 
 function ExtractRecipeFromImage(image: image) -> Recipe {
-    client "CustomGPT4oVision"
+    client "CustomGPT6LunaVision"
     prompt #"
         {{ _.role("user") }}
         Extract the recipe from the following image. Normalize quantities into decimals. For instance, 1 and a half cups flour should be 1.5 cups flour, 1/2 teaspoon salt should be 0.5 teaspoons salt, etc.:
@@ -104,7 +104,7 @@ function ExtractRecipeFromImage(image: image) -> Recipe {
 }
 
 function ExtractRecipeFromImages(images: image[]) -> Recipe {
-    client "CustomGPT4oVision"
+    client "CustomGPT6LunaVision"
     prompt #"
         {{ _.role("user") }}
         Extract the recipe from the following images. These images represent pages of a multi-page document (such as a PDF).

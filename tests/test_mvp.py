@@ -12,11 +12,15 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 # Add project root to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from utils.llm_helper import (
+    DEFAULT_MODEL,
+    MAX_COMPLETION_TOKENS,
     check_score_threshold,
     generate_recipe_response,
     generate_fallback_recipe,
@@ -243,7 +247,10 @@ class TestGenerateRecipeResponse:
         mock_client = MagicMock()
         mock_response = MagicMock()
         mock_response.choices = [
-            MagicMock(message=MagicMock(content="Here is your Thai Chicken recipe..."))
+            MagicMock(
+                message=MagicMock(content="Here is your Thai Chicken recipe..."),
+                finish_reason="stop",
+            )
         ]
         mock_client.chat.completions.create.return_value = mock_response
 
@@ -280,7 +287,10 @@ class TestGenerateFallbackRecipe:
         mock_client = MagicMock()
         mock_response = MagicMock()
         mock_response.choices = [
-            MagicMock(message=MagicMock(content="# Easy Chicken Stir Fry\n\n..."))
+            MagicMock(
+                message=MagicMock(content="# Easy Chicken Stir Fry\n\n..."),
+                finish_reason="stop",
+            )
         ]
         mock_client.chat.completions.create.return_value = mock_response
 
@@ -297,6 +307,69 @@ class TestGenerateFallbackRecipe:
         messages = call_args.kwargs["messages"]
         user_message = next(m for m in messages if m["role"] == "user")
         assert "Easy chicken dinner" in user_message["content"]
+
+
+def _mock_client_returning(content, finish_reason="stop"):
+    """Build a mock OpenAI client whose chat completion returns `content`."""
+    mock_client = MagicMock()
+    mock_response = MagicMock()
+    mock_response.choices = [
+        MagicMock(message=MagicMock(content=content), finish_reason=finish_reason)
+    ]
+    mock_client.chat.completions.create.return_value = mock_response
+    return mock_client
+
+
+RAG_RESULTS = [
+    {
+        "_id": "thai-chicken",
+        "_score": 0.85,
+        "fields": {"title": "Thai Chicken", "content": "# Thai Chicken..."},
+    }
+]
+
+
+class TestModelParameters:
+    """gpt-6-luna rejects temperature/top_p/max_tokens and can return empty text."""
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda client: generate_recipe_response("Chicken", RAG_RESULTS, client),
+            lambda client: generate_fallback_recipe("Chicken", client),
+        ],
+    )
+    def test_sends_only_supported_parameters(self, call):
+        mock_client = _mock_client_returning("A recipe")
+
+        call(mock_client)
+
+        kwargs = mock_client.chat.completions.create.call_args.kwargs
+        assert kwargs["model"] == DEFAULT_MODEL == "gpt-6-luna"
+        assert kwargs["max_completion_tokens"] == MAX_COMPLETION_TOKENS
+        for rejected in ("temperature", "top_p", "max_tokens"):
+            assert rejected not in kwargs
+
+    @pytest.mark.parametrize("content", [None, "", "   \n"])
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda client: generate_recipe_response("Chicken", RAG_RESULTS, client),
+            lambda client: generate_fallback_recipe("Chicken", client),
+        ],
+    )
+    def test_empty_reply_raises(self, call, content):
+        mock_client = _mock_client_returning(content)
+
+        with pytest.raises(RuntimeError, match="empty response"):
+            call(mock_client)
+
+    @pytest.mark.parametrize("finish_reason", ["length", "content_filter"])
+    def test_cut_off_reply_raises(self, finish_reason):
+        mock_client = _mock_client_returning("## Soup\n- half a", finish_reason)
+
+        with pytest.raises(RuntimeError, match="cut off"):
+            generate_fallback_recipe("Soup", mock_client)
 
 
 class TestProcessQuery:

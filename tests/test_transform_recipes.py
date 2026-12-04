@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 # Add scripts directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
@@ -58,7 +60,7 @@ class TestSlugify:
 
 
 class TestStripMarkdownFences:
-    """Tests for stripping markdown code fences from GPT-4o output."""
+    """Tests for stripping markdown code fences from model output."""
 
     def test_strip_fences_with_markdown_tag(self):
         content = "```markdown\n# Recipe\n\nRating: 8/10\n```"
@@ -190,27 +192,27 @@ class TestMissingRatingsDetection:
 class TestProcessRecipeMocked:
     """Tests for recipe processing with mocked API calls."""
 
-    @patch("transform_recipes.call_gpt4o_text")
-    def test_process_markdown_calls_gpt4o_text(self, mock_gpt4o, tmp_path):
+    @patch("transform_recipes.call_model_text")
+    def test_process_markdown_calls_model_text(self, mock_model, tmp_path):
         from transform_recipes import process_markdown
 
         # Create a test markdown file
         test_file = tmp_path / "test.md"
         test_file.write_text("# Test Recipe\n\nIngredients:\n- 1 cup flour")
 
-        mock_gpt4o.return_value = (
+        mock_model.return_value = (
             "# Test Recipe\n\nRating: [MISSING]\n\n## Ingredients\n\n- 1 cup flour"
         )
 
         result = process_markdown(test_file, "Test Recipe")
 
-        mock_gpt4o.assert_called_once()
-        assert mock_gpt4o.call_args.args[1] == "Test Recipe"
+        mock_model.assert_called_once()
+        assert mock_model.call_args.args[1] == "Test Recipe"
         assert "# Test Recipe" in result
 
-    @patch("transform_recipes.call_gpt4o_vision")
+    @patch("transform_recipes.call_model_vision")
     @patch("transform_recipes.convert_from_path")
-    def test_process_pdf_calls_gpt4o_vision(self, mock_convert, mock_gpt4o, tmp_path):
+    def test_process_pdf_calls_model_vision(self, mock_convert, mock_model, tmp_path):
         from PIL import Image
         from transform_recipes import process_pdf
 
@@ -223,17 +225,17 @@ class TestProcessRecipeMocked:
         mock_image.save = MagicMock()
         mock_convert.return_value = [mock_image]
 
-        mock_gpt4o.return_value = "# PDF Recipe\n\nRating: 7/10\n\n## Ingredients"
+        mock_model.return_value = "# PDF Recipe\n\nRating: 7/10\n\n## Ingredients"
 
         result = process_pdf(test_file, "PDF Recipe")
 
         mock_convert.assert_called_once()
-        mock_gpt4o.assert_called_once()
-        assert mock_gpt4o.call_args.args[1] == "PDF Recipe"
+        mock_model.assert_called_once()
+        assert mock_model.call_args.args[1] == "PDF Recipe"
         assert "# PDF Recipe" in result
 
-    @patch("transform_recipes.call_gpt4o_vision")
-    def test_process_image_calls_gpt4o_vision(self, mock_gpt4o, tmp_path):
+    @patch("transform_recipes.call_model_vision")
+    def test_process_image_calls_model_vision(self, mock_model, tmp_path):
         from transform_recipes import process_image
 
         # Create a minimal valid PNG file
@@ -242,12 +244,12 @@ class TestProcessRecipeMocked:
         png_header = b"\x89PNG\r\n\x1a\n"
         test_file.write_bytes(png_header + b"\x00" * 100)
 
-        mock_gpt4o.return_value = "# Image Recipe\n\nRating: 9/10\n\n## Ingredients"
+        mock_model.return_value = "# Image Recipe\n\nRating: 9/10\n\n## Ingredients"
 
         result = process_image(test_file, "Image Recipe")
 
-        mock_gpt4o.assert_called_once()
-        assert mock_gpt4o.call_args.args[1] == "Image Recipe"
+        mock_model.assert_called_once()
+        assert mock_model.call_args.args[1] == "Image Recipe"
         assert "# Image Recipe" in result
 
 
@@ -270,3 +272,57 @@ class TestSaveProcessedRecipe:
         assert output_path.exists()
         assert output_path.name == "african-curried-soup.md"
         assert output_path.read_text() == content
+
+
+def _mock_client_returning(content, finish_reason="stop"):
+    """Build a mock OpenAI client whose chat completion returns `content`."""
+    mock_client = MagicMock()
+    mock_response = MagicMock()
+    mock_response.choices = [
+        MagicMock(message=MagicMock(content=content), finish_reason=finish_reason)
+    ]
+    mock_client.chat.completions.create.return_value = mock_response
+    return mock_client
+
+
+class TestModelCalls:
+    """gpt-6-luna rejects temperature/top_p/max_tokens and can return empty text."""
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda tr: tr.call_model_text("raw recipe", "Soup"),
+            lambda tr: tr.call_model_vision(["aGk="], "Soup", "image/jpeg"),
+        ],
+    )
+    def test_sends_only_supported_parameters(self, call, monkeypatch):
+        import transform_recipes
+
+        mock_client = _mock_client_returning("# Soup")
+        monkeypatch.setattr(transform_recipes, "client", mock_client)
+
+        assert call(transform_recipes) == "# Soup"
+
+        kwargs = mock_client.chat.completions.create.call_args.kwargs
+        assert kwargs["model"] == "gpt-6-luna"
+        assert kwargs["max_completion_tokens"] == transform_recipes.MAX_COMPLETION_TOKENS
+        for rejected in ("temperature", "top_p", "max_tokens"):
+            assert rejected not in kwargs
+
+    @pytest.mark.parametrize("content", [None, "", "   \n"])
+    def test_empty_reply_raises(self, content, monkeypatch):
+        import transform_recipes
+
+        monkeypatch.setattr(transform_recipes, "client", _mock_client_returning(content))
+
+        with pytest.raises(RuntimeError, match="empty response"):
+            transform_recipes.call_model_text("raw recipe", "Soup")
+
+    def test_cut_off_reply_raises(self, monkeypatch):
+        import transform_recipes
+
+        mock_client = _mock_client_returning("# Soup\n- half a", finish_reason="length")
+        monkeypatch.setattr(transform_recipes, "client", mock_client)
+
+        with pytest.raises(RuntimeError, match="cut off"):
+            transform_recipes.call_model_text("raw recipe", "Soup")

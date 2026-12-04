@@ -45,6 +45,12 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 # OpenAI client
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
+# Uses gpt-6-luna, the same model as the app (replaced gpt-4o).
+# GPT-5.x and GPT-6 models reject custom temperature and max_tokens, so only
+# max_completion_tokens is sent. Hidden reasoning tokens count against it.
+MODEL = "gpt-6-luna"
+MAX_COMPLETION_TOKENS = 8000
+
 SYSTEM_PROMPT = """You are a recipe formatting assistant. Your job is to transform raw recipe content into a standardized Markdown format.
 
 ## Output Format
@@ -240,25 +246,40 @@ def get_image_media_type(path: Path) -> str:
     return media_types.get(ext, "image/png")
 
 
-def call_gpt4o_text(content: str, original_title: str) -> str:
-    """Call GPT-4o with text content."""
+def _message_text(response) -> str:
+    """Return the reply text, raising if it is empty or cut off.
+
+    A cut-off recipe must not be saved, or the manifest would mark it done.
+    """
+    choice = response.choices[0]
+    if choice.finish_reason not in (None, "stop"):
+        raise RuntimeError(
+            f"The model response was cut off (finish_reason={choice.finish_reason})."
+        )
+    content = choice.message.content
+    if not content or not content.strip():
+        raise RuntimeError("The model returned an empty response.")
+    return content
+
+
+def call_model_text(content: str, original_title: str) -> str:
+    """Call the model with text content."""
     user_message = f"Original recipe title: {original_title}\n\nTransform this recipe:\n\n{content}"
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
-        temperature=0.1,
-        max_tokens=2000,
+        max_completion_tokens=MAX_COMPLETION_TOKENS,
     )
-    return response.choices[0].message.content
+    return _message_text(response)
 
 
-def call_gpt4o_vision(
+def call_model_vision(
     images: list[str], original_title: str, media_type: str = "image/png"
 ) -> str:
-    """Call GPT-4o with image content."""
+    """Call the model with image content."""
     image_content = [
         {
             "type": "image_url",
@@ -271,7 +292,7 @@ def call_gpt4o_vision(
     ]
 
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {
@@ -285,16 +306,15 @@ def call_gpt4o_vision(
                 ],
             },
         ],
-        temperature=0.1,
-        max_tokens=2000,
+        max_completion_tokens=MAX_COMPLETION_TOKENS,
     )
-    return response.choices[0].message.content
+    return _message_text(response)
 
 
 def process_markdown(file_path: Path, original_title: str) -> str:
     """Process a markdown file."""
     content = file_path.read_text(encoding="utf-8")
-    return call_gpt4o_text(content, original_title)
+    return call_model_text(content, original_title)
 
 
 def process_pdf(file_path: Path, original_title: str) -> str:
@@ -305,14 +325,14 @@ def process_pdf(file_path: Path, original_title: str) -> str:
     # Convert PIL images to base64
     base64_images = [pil_image_to_base64(img) for img in images]
 
-    return call_gpt4o_vision(base64_images, original_title)
+    return call_model_vision(base64_images, original_title)
 
 
 def process_image(file_path: Path, original_title: str) -> str:
     """Process an image file."""
     base64_image = encode_image_to_base64(file_path)
     media_type = get_image_media_type(file_path)
-    return call_gpt4o_vision([base64_image], original_title, media_type)
+    return call_model_vision([base64_image], original_title, media_type)
 
 
 def process_recipe(file_path: Path) -> tuple[str, bool]:
@@ -345,7 +365,7 @@ def process_recipe(file_path: Path) -> tuple[str, bool]:
 
 
 def strip_markdown_fences(content: str) -> str:
-    """Remove markdown code fences if GPT-4o wrapped the output in them."""
+    """Remove markdown code fences if the model wrapped the output in them."""
     content = content.strip()
     # Remove opening fence (```markdown or ```)
     if content.startswith("```"):
@@ -732,7 +752,7 @@ def main():
         # Print all the recipes to be processed just by name. 
         for recipe_path in recipes_to_process:
             print(recipe_path.name)
-        print("This will make API calls to OpenAI GPT-4o.\n")
+        print("This will make API calls to OpenAI gpt-6-luna.\n")
         confirm = input("Continue? [y/N]: ").strip().lower()
         if confirm != "y":
             print("Aborted.")
@@ -761,7 +781,7 @@ def main():
 
             recipe_name = extract_recipe_name(content)
 
-            # Check if manual rating was applied (GPT returned [MISSING] but we had a rating)
+            # Manual rating applied: the model returned [MISSING] but we had one
             has_manual_rating = (
                 output_path.name in manual_ratings
                 and manual_ratings[output_path.name] is not None

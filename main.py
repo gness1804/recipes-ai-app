@@ -540,6 +540,9 @@ def main() -> None:
                 "Please rephrase your question to focus on finding a recipe."
             )
             sys.exit(1)
+        except Exception as e:
+            print(format_error(str(e)))
+            sys.exit(1)
     else:
         # Interactive mode
         run_interactive_mode(

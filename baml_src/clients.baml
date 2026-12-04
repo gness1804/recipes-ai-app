@@ -5,14 +5,6 @@
 // replacements listed at https://platform.openai.com/docs/deprecations.
 
 // Using the new OpenAI Responses API for enhanced formatting
-client<llm> CustomGPT5 {
-  provider openai-responses
-  options {
-    model "gpt-5-2025-08-07"
-    api_key env.OPENAI_API_KEY
-  }
-}
-
 client<llm> CustomGPT5Mini {
   provider openai-responses
   retry_policy Exponential
@@ -22,20 +14,12 @@ client<llm> CustomGPT5Mini {
   }
 }
 
-// Openai with chat completion
-client<llm> CustomGPT5Chat {
+// OpenAI vision model for image processing. gpt-4o-mini shuts down on
+// 2027-01-14; gpt-6-luna is OpenAI's listed replacement.
+client<llm> CustomGPT6LunaVision {
   provider openai
   options {
-    model "gpt-5-2025-08-07"
-    api_key env.OPENAI_API_KEY
-  }
-}
-
-// OpenAI vision model for image processing
-client<llm> CustomGPT4oVision {
-  provider openai
-  options {
-    model "gpt-4o-mini"
+    model "gpt-6-luna"
     api_key env.OPENAI_API_KEY
   }
 }
@@ -129,15 +113,6 @@ client<llm> CustomFast {
   options {
     // This will alternate between the two clients
     strategy [CustomGPT5Mini, CustomHaiku]
-  }
-}
-
-// https://docs.boundaryml.com/docs/snippets/clients/fallback
-client<llm> OpenaiFallback {
-  provider fallback
-  options {
-    // This will try the clients in order until one succeeds
-    strategy [CustomGPT5Mini, CustomGPT5]
   }
 }
 

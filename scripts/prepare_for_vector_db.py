@@ -243,7 +243,7 @@ def main():
     # Confirmation prompt
     if not args.yes and not args.dry_run:
         print(f"\nAbout to process {len(recipes)} recipes.")
-        print("This will make API calls to OpenAI GPT-4o for classification.")
+        print("This will make API calls to OpenAI gpt-6-luna for classification.")
         if not args.no_cache:
             print("(Cached classifications will be reused where available)")
         print()
