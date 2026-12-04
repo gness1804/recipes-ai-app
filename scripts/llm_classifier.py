@@ -2,7 +2,7 @@
 """
 LLM Classifier Module
 
-Classifies recipes using GPT-4o for metadata fields that require
+Classifies recipes using gpt-6-luna for metadata fields that require
 semantic understanding: diet, protein, cuisine, meal_type, difficulty, prepTimeMinutes.
 
 Supports dynamic enum expansion - if the LLM determines a recipe doesn't fit
@@ -26,6 +26,12 @@ CACHE_FILE = CACHE_DIR / "classifications.json"
 
 # Initialize OpenAI client
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+# Uses gpt-6-luna, the same model as the app (replaced gpt-4o).
+# GPT-5.x and GPT-6 models reject custom temperature and max_tokens, so only
+# max_completion_tokens is sent. Hidden reasoning tokens count against it.
+MODEL = "gpt-6-luna"
+MAX_COMPLETION_TOKENS = 2000
 
 # Base enum values - LLM can extend these if needed
 BASE_ENUMS = {
@@ -179,7 +185,7 @@ def classify_recipe(
     use_cache: bool = True,
 ) -> ClassificationResult:
     """
-    Classify a recipe using GPT-4o.
+    Classify a recipe using gpt-6-luna.
 
     Args:
         recipe_id: Unique identifier for the recipe (used for caching)
@@ -208,19 +214,27 @@ Classify this recipe:
 
 {recipe_content}"""
 
-    # Call GPT-4o
+    # Call the model
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
-        temperature=0.1,
-        max_tokens=500,
+        max_completion_tokens=MAX_COMPLETION_TOKENS,
     )
 
     # Parse response
-    response_text = response.choices[0].message.content.strip()
+    choice = response.choices[0]
+    if choice.finish_reason not in (None, "stop"):
+        raise RuntimeError(
+            f"Classification for {recipe_id} was cut off "
+            f"(finish_reason={choice.finish_reason})."
+        )
+    content = choice.message.content
+    if not content or not content.strip():
+        raise RuntimeError(f"Empty classification for {recipe_id}.")
+    response_text = content.strip()
 
     # Handle markdown code fences if present
     if response_text.startswith("```"):

@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 
 # Add scripts directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
@@ -236,6 +238,7 @@ class TestLLMClassifier:
         mock_response = MagicMock()
         mock_response.choices = [
             MagicMock(
+                finish_reason="stop",
                 message=MagicMock(
                     content=json.dumps(
                         {
@@ -321,6 +324,7 @@ class TestLLMClassifier:
         mock_response = MagicMock()
         mock_response.choices = [
             MagicMock(
+                finish_reason="stop",
                 message=MagicMock(
                     content="""```json
 {
@@ -375,6 +379,7 @@ class TestDiscoveredEnums:
         mock_response = MagicMock()
         mock_response.choices = [
             MagicMock(
+                finish_reason="stop",
                 message=MagicMock(
                     content=json.dumps(
                         {
@@ -428,3 +433,49 @@ class TestBaseEnums:
 
         assert "thai" in values  # Base value
         assert "vietnamese" in values  # Discovered value
+
+
+class TestLLMClassifierModelCall:
+    """gpt-6-luna rejects temperature/top_p/max_tokens and can return empty text."""
+
+    @staticmethod
+    def _use_client(monkeypatch, tmp_path, content, finish_reason="stop"):
+        monkeypatch.setattr("llm_classifier.CACHE_FILE", tmp_path / "cache.json")
+        monkeypatch.setattr("llm_classifier.CACHE_DIR", tmp_path)
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value.choices = [
+            MagicMock(message=MagicMock(content=content), finish_reason=finish_reason)
+        ]
+        monkeypatch.setattr("llm_classifier.client", mock_client)
+        return mock_client
+
+    def test_sends_only_supported_parameters(self, tmp_path, monkeypatch):
+        import llm_classifier
+
+        content = json.dumps({"diet": [], "protein": [], "cuisine": [], "meal_type": []})
+        mock_client = self._use_client(monkeypatch, tmp_path, content)
+
+        llm_classifier.classify_recipe("r", "# Recipe", use_cache=False)
+
+        kwargs = mock_client.chat.completions.create.call_args.kwargs
+        assert kwargs["model"] == "gpt-6-luna"
+        assert kwargs["max_completion_tokens"] == llm_classifier.MAX_COMPLETION_TOKENS
+        for rejected in ("temperature", "top_p", "max_tokens"):
+            assert rejected not in kwargs
+
+    @pytest.mark.parametrize("content", [None, "", "   \n"])
+    def test_empty_reply_raises(self, content, tmp_path, monkeypatch):
+        from llm_classifier import classify_recipe
+
+        self._use_client(monkeypatch, tmp_path, content)
+
+        with pytest.raises(RuntimeError, match="Empty classification"):
+            classify_recipe("r", "# Recipe", use_cache=False)
+
+    def test_cut_off_reply_raises(self, tmp_path, monkeypatch):
+        from llm_classifier import classify_recipe
+
+        self._use_client(monkeypatch, tmp_path, '{"diet": [', finish_reason="length")
+
+        with pytest.raises(RuntimeError, match="cut off"):
+            classify_recipe("r", "# Recipe", use_cache=False)

@@ -8,12 +8,34 @@ Provides functions for:
 
 from openai import OpenAI
 
+# gpt-4o-mini shuts down on 2027-01-14; gpt-6-luna is OpenAI's listed
+# replacement. GPT-5.x and GPT-6 models reject custom temperature/top_p and
+# the max_tokens parameter, so only max_completion_tokens is sent.
+DEFAULT_MODEL = "gpt-6-luna"
+
+# Hidden reasoning tokens count against this cap, so it sits well above the
+# visible length of a full recipe (roughly 1,000 tokens).
+MAX_COMPLETION_TOKENS = 4000
+
+
+def _message_text(response) -> str:
+    """Return the reply text, raising if it is empty or cut off."""
+    choice = response.choices[0]
+    if choice.finish_reason not in (None, "stop"):
+        raise RuntimeError(
+            f"The model response was cut off (finish_reason={choice.finish_reason})."
+        )
+    content = choice.message.content
+    if not content or not content.strip():
+        raise RuntimeError("The model returned an empty response.")
+    return content
+
 
 def generate_recipe_response(
     user_query: str,
     rag_results: list[dict],
     client: OpenAI,
-    model: str = "gpt-4o-mini",
+    model: str = DEFAULT_MODEL,
 ) -> str:
     """
     Generate a response to the user's query based on RAG search results.
@@ -61,17 +83,16 @@ Please present the best matching recipe to the user in a helpful way."""
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        temperature=0.7,
-        max_tokens=1500,
+        max_completion_tokens=MAX_COMPLETION_TOKENS,
     )
 
-    return response.choices[0].message.content
+    return _message_text(response)
 
 
 def generate_fallback_recipe(
     user_query: str,
     client: OpenAI,
-    model: str = "gpt-4o-mini",
+    model: str = DEFAULT_MODEL,
 ) -> str:
     """
     Generate a recipe when no suitable match is found in the RAG database.
@@ -109,11 +130,10 @@ Please generate a recipe that matches their request."""
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        temperature=0.8,
-        max_tokens=1500,
+        max_completion_tokens=MAX_COMPLETION_TOKENS,
     )
 
-    return response.choices[0].message.content
+    return _message_text(response)
 
 
 def _format_recipes_for_prompt(rag_results: list[dict], max_recipes: int = 3) -> str:
